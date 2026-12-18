@@ -238,6 +238,8 @@ jobs:
             -Wl,--allow-multiple-definition \
             -Wl,--no-undefined \
             -Wl,--error-limit=0 \
+            -Wl,-z,max-page-size=16384 \
+            -Wl,-z,common-page-size=16384 \
             -u ANativeActivity_onCreate \
             work/obj/*.o \
             "$GL4ES_LIB" \
@@ -249,6 +251,8 @@ jobs:
             SO_SIZE="$(ls -lh work/libmus3.so | awk '{print $5}')"
             LLVM_NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
             "$LLVM_NM" -DC --defined-only work/libmus3.so | grep -E 'Scene|OpenInitFile|OpenBasicData|OpenMainExe|CreateSocket|InitTerrain|OpenFont|CSimpleModulus' | head -n 120 > report/game_entry_symbols.txt || true
+            LLVM_READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+            "$LLVM_READELF" -S work/libmus3.so | grep -E 'init_array|LOAD' > report/init_array.txt || true
           else
             LINK_STATUS="LINK FAIL"
             SO_SIZE="N/A"
@@ -290,6 +294,7 @@ jobs:
               <application
                   android:label="Mus3 S3"
                   android:hasCode="false"
+                  android:debuggable="true"
                   android:extractNativeLibs="true"
                   android:requestLegacyExternalStorage="true"
                   android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
@@ -319,7 +324,7 @@ jobs:
               cp work/libmus3.so work/apk/stage/lib/arm64-v8a/libmus3.so
               (cd work/apk/stage && zip -0 -r ../unsigned.apk lib/arm64-v8a/libmus3.so)
 
-              "$BT_DIR/zipalign" -f -p 4 work/apk/unsigned.apk work/apk/aligned.apk
+              "$BT_DIR/zipalign" -f -P 16 4 work/apk/unsigned.apk work/apk/aligned.apk
 
               keytool -genkeypair -v \
                 -keystore work/apk/debug.keystore \
