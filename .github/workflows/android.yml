@@ -240,7 +240,6 @@ jobs:
             -Wl,--error-limit=0 \
             -Wl,-z,max-page-size=16384 \
             -Wl,-z,common-page-size=16384 \
-            -u ANativeActivity_onCreate \
             work/obj/*.o \
             "$GL4ES_LIB" \
             "$JPEG_LIB" \
@@ -253,6 +252,8 @@ jobs:
             "$LLVM_NM" -DC --defined-only work/libmus3.so | grep -E 'Scene|OpenInitFile|OpenBasicData|OpenMainExe|CreateSocket|InitTerrain|OpenFont|CSimpleModulus' | head -n 120 > report/game_entry_symbols.txt || true
             LLVM_READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
             "$LLVM_READELF" -S work/libmus3.so | grep -E 'init_array|LOAD' > report/init_array.txt || true
+            "$LLVM_READELF" -d work/libmus3.so | grep -E 'NEEDED|SONAME' > report/needed_libs.txt || true
+            "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__               -I"$GLUE_DIR"               -shared -u ANativeActivity_onCreate               -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384               work/port/compat/boot_loader.cpp work/obj/android_native_app_glue.o               -o work/libmus3boot.so               -llog -landroid -lGLESv2 -lEGL -ldl
           else
             LINK_STATUS="LINK FAIL"
             SO_SIZE="N/A"
@@ -277,7 +278,7 @@ jobs:
           APK_STATUS="APK SKIPPED (libmus3.so not built)"
           APK_SIZE="N/A"
 
-          if [ -f work/libmus3.so ]; then
+          if [ -f work/libmus3.so ] && [ -f work/libmus3boot.so ]; then
             {
               mkdir -p work/apk/stage/lib/arm64-v8a
               cat > work/apk/AndroidManifest.xml << 'EOF'
@@ -305,7 +306,7 @@ jobs:
                       android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode">
                       <meta-data
                           android:name="android.app.lib_name"
-                          android:value="mus3" />
+                          android:value="mus3boot" />
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -322,7 +323,8 @@ jobs:
                 --auto-add-overlay
 
               cp work/libmus3.so work/apk/stage/lib/arm64-v8a/libmus3.so
-              (cd work/apk/stage && zip -0 -r ../unsigned.apk lib/arm64-v8a/libmus3.so)
+              cp work/libmus3boot.so work/apk/stage/lib/arm64-v8a/libmus3boot.so
+              (cd work/apk/stage && zip -0 -r ../unsigned.apk lib/arm64-v8a/)
 
               "$BT_DIR/zipalign" -f -P 16 4 work/apk/unsigned.apk work/apk/aligned.apk
 
