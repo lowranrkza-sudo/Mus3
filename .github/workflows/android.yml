@@ -104,7 +104,7 @@ jobs:
               -DGLX_STUBS=ON
             cmake --build work/deps/gl4es-build -j"$(nproc)"
           } 2>&1 | tee report/deps_gl4es.log
-          GL4ES_LIB="$(find work/deps/gl4es-build -name '*.a' | head -n 1)"
+          GL4ES_LIB="$(find work/deps/gl4es work/deps/gl4es-build -name 'libGL.a' -o -name 'libgl4es.a' | head -n 1)"
           if [ -z "$GL4ES_LIB" ] || [ ! -f "$GL4ES_LIB" ]; then
             echo "::error::gl4es static library not found after build"
             exit 1
