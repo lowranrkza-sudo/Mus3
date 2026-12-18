@@ -50,8 +50,6 @@ jobs:
             echo "::error::Neither mus3-port-v2.zip nor compat/ + patches/ found in repo root"
             exit 1
           fi
-          echo "Source files:"
-          find work/src -maxdepth 2 -type d | head -n 30
 
       - name: Apply UTF-8, include & MSVC->Clang patches
         run: |
@@ -65,7 +63,7 @@ jobs:
           echo "INC_DIR=$INC_DIR" >> "$GITHUB_ENV"
           python3 work/port/patches/apply.py "$SRC_DIR" | tee report/patch_log.txt
 
-      - name: Compile with Android NDK (aarch64-linux-android26)
+      - name: Compile 267 Android game files + win_impl.cpp
         run: |
           CXX="${{ steps.ndk.outputs.CXX }}"
           COMMON_FLAGS=(
@@ -74,6 +72,7 @@ jobs:
             -fdeclspec
             -Wno-everything
             -ferror-limit=20
+            -fPIC
             -DWIN32
             -D_WINDOWS
             -D_LANGUAGE_ENG
@@ -87,19 +86,19 @@ jobs:
             -I"$INC_DIR/asio"
           )
 
+          SKIP_REGEX='^(CSResourceManager\.cpp|Winmain\.cpp|ExternalObject/Leaf/(checkintegrity|peimage|sysinfo)\.cpp|Utilities/Dump/(CrashHandler|Uploader)\.cpp|Utilities/Log/(ErrorReport|WindowsConsole)\.cpp)$'
+
           : > report/mus3_build_errors.txt
           : > report/failed_files.txt
           PASS=0
           FAIL=0
+          SKIP=0
 
-          echo "=== Compiling compat/win_impl.cpp ===" | tee -a report/mus3_build_errors.txt
           if "$CXX" -c "${COMMON_FLAGS[@]}" work/port/compat/win_impl.cpp -o work/obj/win_impl.o 2>> report/mus3_build_errors.txt; then
-            echo "win_impl.cpp: PASS"
             PASS=$((PASS + 1))
           else
-            echo "win_impl.cpp: FAIL"
-            echo "compat/win_impl.cpp" >> report/failed_files.txt
             FAIL=$((FAIL + 1))
+            echo "compat/win_impl.cpp" >> report/failed_files.txt
           fi
 
           STDAFX="$SRC_DIR/stdafx.h"
@@ -110,6 +109,10 @@ jobs:
 
           while IFS= read -r -d '' f; do
             rel="${f#$SRC_DIR/}"
+            if echo "$rel" | grep -Eq "$SKIP_REGEX"; then
+              SKIP=$((SKIP + 1))
+              continue
+            fi
             obj="work/obj/$(echo "$rel" | tr '/\\' '__').o"
             err_tmp="$(mktemp)"
             if "$CXX" -c "${COMMON_FLAGS[@]}" "${INC_STDAFX[@]}" "$f" -o "$obj" 2>"$err_tmp"; then
@@ -126,18 +129,26 @@ jobs:
             rm -f "$err_tmp"
           done < <(find "$SRC_DIR" -type f -name '*.cpp' -print0 | sort -z)
 
-          TOTAL=$((PASS + FAIL))
+          echo "=== Step 2: Link probe (libmus3.so) ===" | tee report/link_errors.txt
+          if "$CXX" -shared work/obj/*.o -o work/libmus3.so -llog -landroid -lGLESv2 -lEGL -lz 2>> report/link_errors.txt; then
+            LINK_STATUS="LINK PASS"
+          else
+            LINK_STATUS="LINK FAIL (expected on first link probe)"
+          fi
+          grep -oE "undefined symbol: [^']+" report/link_errors.txt | sort | uniq -c | sort -rn > report/undefined_symbols.txt || true
+          UNDEF_COUNT=$(wc -l < report/undefined_symbols.txt)
+
           {
-            echo "Mus3 NDK Compile Report"
-            echo "======================="
-            echo "Total files : $TOTAL"
-            echo "PASS        : $PASS"
-            echo "FAIL        : $FAIL"
+            echo "Mus3 NDK Compile + Link Probe Report"
+            echo "===================================="
+            echo "Compiled PASS : $PASS"
+            echo "Compiled FAIL : $FAIL"
+            echo "Skipped (Win) : $SKIP"
+            echo "Link status   : $LINK_STATUS"
+            echo "Unique undefs : $UNDEF_COUNT"
             echo ""
-            echo "Top 30 error lines:"
-            grep -E "error:" report/mus3_build_errors.txt \
-              | sed -E 's|^[^:]+:[0-9]+:[0-9]+: ||' \
-              | sort | uniq -c | sort -rn | head -n 30 || true
+            echo "Top 40 undefined symbols:"
+            head -n 40 report/undefined_symbols.txt || true
           } | tee report/summary.txt
 
       - name: Upload mus3-build-report artifact
