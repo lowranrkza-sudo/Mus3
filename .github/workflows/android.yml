@@ -186,7 +186,7 @@ jobs:
           fi
 
           # 2. NativeActivity entry point
-          if "$CXX" -c -std=c++17 -fPIC -Wno-everything -D__ANDROID__ -I"$GLUE_DIR" work/port/compat/native_entry.cpp -o work/obj/native_entry.o 2>> report/mus3_build_errors.txt; then
+          if "$CXX" -c -std=c++17 -fPIC -Wno-everything -D__ANDROID__ -DXMD_H -I"$GLUE_DIR" -Iwork/deps/jpeg-build -Iwork/deps/libjpeg-turbo -Iwork/port/compat work/port/compat/native_entry.cpp -o work/obj/native_entry.o 2>> report/mus3_build_errors.txt; then
             PASS=$((PASS + 1))
           else
             FAIL=$((FAIL + 1))
@@ -247,6 +247,8 @@ jobs:
             2>> report/link_errors.txt; then
             LINK_STATUS="LINK PASS (NativeActivity + gl4es + libjpeg-turbo)"
             SO_SIZE="$(ls -lh work/libmus3.so | awk '{print $5}')"
+            LLVM_NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+            "$LLVM_NM" -DC --defined-only work/libmus3.so | grep -E 'Scene|OpenInitFile|OpenBasicData|OpenMainExe|CreateSocket|InitTerrain|OpenFont|CSimpleModulus' | head -n 120 > report/game_entry_symbols.txt || true
           else
             LINK_STATUS="LINK FAIL"
             SO_SIZE="N/A"
@@ -334,9 +336,13 @@ jobs:
                 work/apk/aligned.apk
 
               "$BT_DIR/apksigner" verify --print-certs work/apk/mus3-debug.apk
+              } 2>&1 | tee report/apk_build.log
+            if [ -f work/apk/mus3-debug.apk ]; then
               APK_STATUS="APK PASS"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
-            } 2>&1 | tee report/apk_build.log || APK_STATUS="APK FAIL"
+            else
+              APK_STATUS="APK FAIL"
+            fi
           fi
 
           {
