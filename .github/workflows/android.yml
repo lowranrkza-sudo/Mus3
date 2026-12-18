@@ -1,152 +1,149 @@
-name: Build Android APK
+name: Build Android (Mus3 NDK Check)
 
 on:
   workflow_dispatch:
 
 jobs:
-  apk:
-    runs-on: ubuntu-24.04
+  ndk-compile-check:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '8.7'
-
-      - name: Install Android NDK and CMake
+      - name: Install 7z (RAR5 support)
         run: |
-          set +o pipefail
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | $SDKM --licenses > /dev/null || true
-          $SDKM "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
 
-      - name: Create Android project files
+      - name: Locate Android NDK toolchain
+        id: ndk
         run: |
-          mkdir -p android/app/src/main/cpp
-          cd android
+          NDK=""
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
+            NDK="$ANDROID_NDK_LATEST_HOME"
+          elif [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ]; then
+            NDK="$ANDROID_NDK_HOME"
+          elif [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "$ANDROID_NDK_ROOT" ]; then
+            NDK="$ANDROID_NDK_ROOT"
+          elif [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+            NDK="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            echo "::error::Android NDK not found on runner"
+            exit 1
+          fi
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          echo "NDK=$NDK" >> "$GITHUB_OUTPUT"
+          echo "CXX=$CXX" >> "$GITHUB_OUTPUT"
+          "$CXX" --version
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "MuMobile"
-          include ':app'
-          EOF
+      - name: Extract Main.zip and mus3-port-v1.zip
+        run: |
+          rm -rf work report
+          mkdir -p work/src work/port work/obj report
+          7z x -y Main.zip -owork/src
+          if [ -f mus3-port-v1.zip ]; then
+            unzip -qo mus3-port-v1.zip -d work/port
+          elif [ -d compat ] && [ -d patches ]; then
+            cp -r compat patches work/port/
+          else
+            echo "::error::Neither mus3-port-v1.zip nor compat/ + patches/ found in repo root"
+            exit 1
+          fi
+          echo "Source files:"
+          find work/src -maxdepth 2 -type d | head -n 30
 
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.2.2' apply false
-          }
-          EOF
+      - name: Apply UTF-8, include & MSVC->Clang patches
+        run: |
+          SRC_DIR="$(find work/src -type d -name 'Source' | head -n 1)"
+          if [ -z "$SRC_DIR" ]; then
+            echo "::error::Source directory not found inside Main.zip"
+            exit 1
+          fi
+          echo "SRC_DIR=$SRC_DIR" >> "$GITHUB_ENV"
+          INC_DIR="$(dirname "$SRC_DIR")/Dependencies/include"
+          echo "INC_DIR=$INC_DIR" >> "$GITHUB_ENV"
+          python3 work/port/patches/apply.py "$SRC_DIR" | tee report/patch_log.txt
 
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx3g
-          android.useAndroidX=true
-          EOF
+      - name: Compile with Android NDK (aarch64-linux-android26)
+        run: |
+          CXX="${{ steps.ndk.outputs.CXX }}"
+          COMMON_FLAGS=(
+            -std=c++17
+            -fms-extensions
+            -fdeclspec
+            -Wno-everything
+            -ferror-limit=20
+            -DWIN32
+            -D_WINDOWS
+            -D_LANGUAGE_ENG
+            -D_FOREIGN_NDEBUG
+            -DNDEBUG
+            -DASIO_STANDALONE
+            -D__ANDROID__
+            -Iwork/port/compat
+            -I"$SRC_DIR"
+            -I"$INC_DIR"
+            -I"$INC_DIR/asio"
+          )
 
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-          }
-          android {
-              namespace 'com.mumobile.game'
-              compileSdk 34
-              ndkVersion '26.1.10909125'
-              defaultConfig {
-                  applicationId 'com.mumobile.game'
-                  minSdk 24
-                  targetSdk 34
-                  versionCode 1
-                  versionName '0.1'
-                  ndk { abiFilters 'arm64-v8a' }
-              }
-              externalNativeBuild {
-                  cmake {
-                      path 'src/main/cpp/CMakeLists.txt'
-                      version '3.22.1'
-                  }
-              }
-          }
-          EOF
+          : > report/mus3_build_errors.txt
+          : > report/failed_files.txt
+          PASS=0
+          FAIL=0
 
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <application android:label="MU Mobile" android:hasCode="false">
-                  <activity android:name="android.app.NativeActivity"
-                      android:exported="true"
-                      android:screenOrientation="landscape"
-                      android:configChanges="orientation|keyboardHidden|screenSize">
-                      <meta-data android:name="android.app.lib_name" android:value="mugame" />
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
+          echo "=== Compiling compat/win_impl.cpp ===" | tee -a report/mus3_build_errors.txt
+          if "$CXX" -c "${COMMON_FLAGS[@]}" work/port/compat/win_impl.cpp -o work/obj/win_impl.o 2>> report/mus3_build_errors.txt; then
+            echo "win_impl.cpp: PASS"
+            PASS=$((PASS + 1))
+          else
+            echo "win_impl.cpp: FAIL"
+            echo "compat/win_impl.cpp" >> report/failed_files.txt
+            FAIL=$((FAIL + 1))
+          fi
 
-          cat > app/src/main/cpp/CMakeLists.txt <<'EOF'
-          cmake_minimum_required(VERSION 3.22)
-          project(mugame)
-          set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
-          add_library(native_app_glue STATIC ${GLUE}/android_native_app_glue.c)
-          target_include_directories(native_app_glue PUBLIC ${GLUE})
-          add_library(mugame SHARED main.cpp)
-          target_link_libraries(mugame native_app_glue android log)
-          set_target_properties(mugame PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
-          EOF
+          STDAFX="$SRC_DIR/stdafx.h"
+          INC_STDAFX=()
+          if [ -f "$STDAFX" ]; then
+            INC_STDAFX=(-include "$STDAFX")
+          fi
 
-          cat > app/src/main/cpp/main.cpp <<'EOF'
-          #include <android_native_app_glue.h>
-          #include <android/native_window.h>
-          #include <android/log.h>
-          #include <stdint.h>
+          while IFS= read -r -d '' f; do
+            rel="${f#$SRC_DIR/}"
+            obj="work/obj/$(echo "$rel" | tr '/\\' '__').o"
+            err_tmp="$(mktemp)"
+            if "$CXX" -c "${COMMON_FLAGS[@]}" "${INC_STDAFX[@]}" "$f" -o "$obj" 2>"$err_tmp"; then
+              PASS=$((PASS + 1))
+            else
+              FAIL=$((FAIL + 1))
+              echo "$rel" >> report/failed_files.txt
+              {
+                echo "=== FAIL: $rel ==="
+                cat "$err_tmp"
+                echo ""
+              } >> report/mus3_build_errors.txt
+            fi
+            rm -f "$err_tmp"
+          done < <(find "$SRC_DIR" -type f -name '*.cpp' -print0 | sort -z)
 
-          static void drawScreen(ANativeWindow* w) {
-              ANativeWindow_Buffer b;
-              if (ANativeWindow_lock(w, &b, nullptr) < 0) return;
-              uint32_t* p = (uint32_t*)b.bits;
-              for (int y = 0; y < b.height; y++)
-                  for (int x = 0; x < b.width; x++)
-                      p[y * b.stride + x] = 0xFF00A000; // green
-              ANativeWindow_unlockAndPost(w);
-          }
+          TOTAL=$((PASS + FAIL))
+          {
+            echo "Mus3 NDK Compile Report"
+            echo "======================="
+            echo "Total files : $TOTAL"
+            echo "PASS        : $PASS"
+            echo "FAIL        : $FAIL"
+            echo ""
+            echo "Top 30 error lines:"
+            grep -E "error:" report/mus3_build_errors.txt \
+              | sed -E 's|^[^:]+:[0-9]+:[0-9]+: ||' \
+              | sort | uniq -c | sort -rn | head -n 30 || true
+          } | tee report/summary.txt
 
-          static void onCmd(android_app* app, int32_t cmd) {
-              if (cmd == APP_CMD_INIT_WINDOW && app->window) {
-                  ANativeWindow_setBuffersGeometry(app->window, 0, 0, WINDOW_FORMAT_RGBA_8888);
-                  drawScreen(app->window);
-                  __android_log_print(ANDROID_LOG_INFO, "MuMobile", "window ready");
-              }
-          }
-
-          void android_main(android_app* app) {
-              app->onAppCmd = onCmd;
-              while (true) {
-                  int events;
-                  android_poll_source* src;
-                  int id = ALooper_pollOnce(-1, nullptr, &events, (void**)&src);
-                  if (id >= 0 && src) src->process(app, src);
-                  if (app->destroyRequested) return;
-              }
-          }
-          EOF
-
-      - name: Build debug APK
-        run: gradle -p android assembleDebug --no-daemon --stacktrace
-
-      - uses: actions/upload-artifact@v4
+      - name: Upload mus3-build-report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: MuMobile-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: mus3-build-report
+          path: report/
+          if-no-files-found: warn
