@@ -246,7 +246,8 @@ jobs:
             "$LLVM_READELF" -d work/libmus3.so | grep -E 'NEEDED|SONAME' > report/needed_libs.txt || true
             LLVM_OBJDUMP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
             "$LLVM_READELF" -r work/libmus3.so | grep -A 60 'init_array' > report/init_array_funcs.txt || true
-            "$LLVM_OBJDUMP" -s -j .init_array work/libmus3.so >> report/init_array_funcs.txt || true
+            LLVM_NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+            "$LLVM_NM" -C work/libmus3.so | grep -E '_GLOBAL__sub_I_|static_initialization' > report/init_array_funcs.txt || true
             "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__ \
               -I"$GLUE_DIR" \
               -shared -u ANativeActivity_onCreate \
@@ -295,8 +296,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="3"
-              android:versionName="0.6-s3">
+              android:versionCode="4"
+              android:versionName="0.7-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -365,7 +366,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v0.6 Safe Launcher + Crash Trap)"
+              APK_STATUS="APK PASS (v0.7 ARM64 Backtrace)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
