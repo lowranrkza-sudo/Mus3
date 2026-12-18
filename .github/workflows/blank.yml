@@ -1,3 +1,36 @@
-bsdtar -xf Main.zip
-7z x Main.zip
-unrar x Main.zip
+name: Build Main.exe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract Main.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src | Out-Null
+          & "C:\Program Files\7-Zip\7z.exe" x -y -osrc Main.zip
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "7z failed, trying tar"
+            tar -xf Main.zip -C src
+          }
+          Get-ChildItem src | Select-Object -First 20
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build Global Release x86
+        working-directory: src
+        shell: pwsh
+        run: msbuild Main.sln /m /p:Configuration="Global Release" /p:Platform=x86
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Main-exe
+          path: |
+            src/Global Release/*.exe
+            src/Global Release/*.pdb
