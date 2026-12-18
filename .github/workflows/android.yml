@@ -102,6 +102,16 @@ jobs:
             echo "compat/android_glue.cpp" >> report/failed_files.txt
           fi
 
+          for stub_cpp in work/port/compat/gl_stub.cpp work/port/compat/jpeg_stub.cpp; do
+            sname="$(basename "$stub_cpp" .cpp)"
+            if "$CXX" -c "${COMMON_FLAGS[@]}" "$stub_cpp" -o "work/obj/${sname}.o" 2>> report/mus3_build_errors.txt; then
+              PASS=$((PASS + 1))
+            else
+              FAIL=$((FAIL + 1))
+              echo "$stub_cpp" >> report/failed_files.txt
+            fi
+          done
+
           if "$CXX" -c "${COMMON_FLAGS[@]}" work/port/compat/win_impl.cpp -o work/obj/win_impl.o 2>> report/mus3_build_errors.txt; then
             PASS=$((PASS + 1))
           else
