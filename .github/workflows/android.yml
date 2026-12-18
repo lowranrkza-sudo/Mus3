@@ -62,6 +62,7 @@ jobs:
           INC_DIR="$(dirname "$SRC_DIR")/Dependencies/include"
           echo "INC_DIR=$INC_DIR" >> "$GITHUB_ENV"
           python3 work/port/patches/apply.py "$SRC_DIR" | tee report/patch_log.txt
+          find "$SRC_DIR" -type f \( -name "*.h" -o -name "*.hpp" -o -name "*.c" -o -name "*.cpp" -o -name "*.inl" \) -exec sed -i -E 's/^[[:space:]]*#[[:space:]]*pragma[[:space:]]+comment[[:space:]]*\([^)]*\)/\/\/ pragma comment stripped/' {} +
 
       - name: Compile 267 Android game files + win_impl.cpp
         run: |
@@ -130,7 +131,7 @@ jobs:
           done < <(find "$SRC_DIR" -type f -name '*.cpp' -print0 | sort -z)
 
           echo "=== Step 2: Link probe (libmus3.so) ===" | tee report/link_errors.txt
-          if "$CXX" -shared work/obj/*.o -o work/libmus3.so -llog -landroid -lGLESv2 -lEGL -lz 2>> report/link_errors.txt; then
+          if "$CXX" -shared -Wl,--allow-multiple-definition -Wl,--no-undefined work/obj/*.o -o work/libmus3.so -llog -landroid -lGLESv2 -lEGL -lz 2>> report/link_errors.txt; then
             LINK_STATUS="LINK PASS"
           else
             LINK_STATUS="LINK FAIL (expected on first link probe)"
