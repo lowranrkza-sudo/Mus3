@@ -1,0 +1,161 @@
+name: Build Android (Mus3 NDK Check)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ndk-compile-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install 7z (RAR5 support)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+
+      - name: Locate Android NDK toolchain
+        id: ndk
+        run: |
+          NDK=""
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
+            NDK="$ANDROID_NDK_LATEST_HOME"
+          elif [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ]; then
+            NDK="$ANDROID_NDK_HOME"
+          elif [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "$ANDROID_NDK_ROOT" ]; then
+            NDK="$ANDROID_NDK_ROOT"
+          elif [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+            NDK="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            echo "::error::Android NDK not found on runner"
+            exit 1
+          fi
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          echo "NDK=$NDK" >> "$GITHUB_OUTPUT"
+          echo "CXX=$CXX" >> "$GITHUB_OUTPUT"
+          "$CXX" --version
+
+      - name: Extract Main.zip and mus3-port-v2.zip
+        run: |
+          rm -rf work report
+          mkdir -p work/src work/port work/obj report
+          7z x -y Main.zip -owork/src
+          if [ -f mus3-port-v2.zip ]; then
+            unzip -qo mus3-port-v2.zip -d work/port
+          elif [ -d compat ] && [ -d patches ]; then
+            cp -r compat patches work/port/
+          else
+            echo "::error::Neither mus3-port-v2.zip nor compat/ + patches/ found in repo root"
+            exit 1
+          fi
+
+      - name: Apply UTF-8, include & MSVC->Clang patches
+        run: |
+          SRC_DIR="$(find work/src -type d -name 'Source' | head -n 1)"
+          if [ -z "$SRC_DIR" ]; then
+            echo "::error::Source directory not found inside Main.zip"
+            exit 1
+          fi
+          echo "SRC_DIR=$SRC_DIR" >> "$GITHUB_ENV"
+          INC_DIR="$(dirname "$SRC_DIR")/Dependencies/include"
+          echo "INC_DIR=$INC_DIR" >> "$GITHUB_ENV"
+          python3 work/port/patches/apply.py "$SRC_DIR" | tee report/patch_log.txt
+          find "$SRC_DIR" -type f \( -name "*.h" -o -name "*.hpp" -o -name "*.c" -o -name "*.cpp" -o -name "*.inl" \) -exec sed -i -E 's/^[[:space:]]*#[[:space:]]*pragma[[:space:]]+comment[[:space:]]*\([^)]*\)/\/\/ pragma comment stripped/' {} +
+
+      - name: Compile 267 Android game files + win_impl.cpp
+        run: |
+          CXX="${{ steps.ndk.outputs.CXX }}"
+          COMMON_FLAGS=(
+            -std=c++17
+            -fms-extensions
+            -fdeclspec
+            -Wno-everything
+            -ferror-limit=20
+            -fPIC
+            -DWIN32
+            -D_WINDOWS
+            -D_LANGUAGE_ENG
+            -D_FOREIGN_NDEBUG
+            -DNDEBUG
+            -DASIO_STANDALONE
+            -D__ANDROID__
+            -Iwork/port/compat
+            -I"$SRC_DIR"
+            -I"$INC_DIR"
+            -I"$INC_DIR/asio"
+          )
+
+          SKIP_REGEX='^(CSResourceManager\.cpp|Winmain\.cpp|ExternalObject/Leaf/(checkintegrity|peimage|sysinfo)\.cpp|Utilities/Dump/(CrashHandler|Uploader)\.cpp|Utilities/Log/(ErrorReport|WindowsConsole)\.cpp)$'
+
+          : > report/mus3_build_errors.txt
+          : > report/failed_files.txt
+          PASS=0
+          FAIL=0
+          SKIP=0
+
+          if "$CXX" -c "${COMMON_FLAGS[@]}" work/port/compat/win_impl.cpp -o work/obj/win_impl.o 2>> report/mus3_build_errors.txt; then
+            PASS=$((PASS + 1))
+          else
+            FAIL=$((FAIL + 1))
+            echo "compat/win_impl.cpp" >> report/failed_files.txt
+          fi
+
+          STDAFX="$SRC_DIR/stdafx.h"
+          INC_STDAFX=()
+          if [ -f "$STDAFX" ]; then
+            INC_STDAFX=(-include "$STDAFX")
+          fi
+
+          while IFS= read -r -d '' f; do
+            rel="${f#$SRC_DIR/}"
+            if echo "$rel" | grep -Eq "$SKIP_REGEX"; then
+              SKIP=$((SKIP + 1))
+              continue
+            fi
+            obj="work/obj/$(echo "$rel" | tr '/\\' '__').o"
+            err_tmp="$(mktemp)"
+            if "$CXX" -c "${COMMON_FLAGS[@]}" "${INC_STDAFX[@]}" "$f" -o "$obj" 2>"$err_tmp"; then
+              PASS=$((PASS + 1))
+            else
+              FAIL=$((FAIL + 1))
+              echo "$rel" >> report/failed_files.txt
+              {
+                echo "=== FAIL: $rel ==="
+                cat "$err_tmp"
+                echo ""
+              } >> report/mus3_build_errors.txt
+            fi
+            rm -f "$err_tmp"
+          done < <(find "$SRC_DIR" -type f -name '*.cpp' -print0 | sort -z)
+
+          echo "=== Step 2: Link probe (libmus3.so) ===" | tee report/link_errors.txt
+          if "$CXX" -shared -Wl,--allow-multiple-definition -Wl,--no-undefined work/obj/*.o -o work/libmus3.so -llog -landroid -lGLESv2 -lEGL -lz 2>> report/link_errors.txt; then
+            LINK_STATUS="LINK PASS"
+          else
+            LINK_STATUS="LINK FAIL (expected on first link probe)"
+          fi
+          grep -oE "undefined symbol: [^']+" report/link_errors.txt | sort | uniq -c | sort -rn > report/undefined_symbols.txt || true
+          UNDEF_COUNT=$(wc -l < report/undefined_symbols.txt)
+
+          {
+            echo "Mus3 NDK Compile + Link Probe Report"
+            echo "===================================="
+            echo "Compiled PASS : $PASS"
+            echo "Compiled FAIL : $FAIL"
+            echo "Skipped (Win) : $SKIP"
+            echo "Link status   : $LINK_STATUS"
+            echo "Unique undefs : $UNDEF_COUNT"
+            echo ""
+            echo "Top 40 undefined symbols:"
+            head -n 40 report/undefined_symbols.txt || true
+          } | tee report/summary.txt
+
+      - name: Upload mus3-build-report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mus3-build-report
+          path: report/
+          if-no-files-found: warn
