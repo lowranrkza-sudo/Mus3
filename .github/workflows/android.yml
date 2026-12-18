@@ -79,6 +79,7 @@ jobs:
             exit 1
           fi
           rm -f work/port/compat/jconfig.h work/port/compat/jmorecfg.h
+          cp -f work/deps/libjpeg-turbo/jpeglib.h work/deps/jpeg-build/Jpeglib.h
           echo "JPEG_LIB=$JPEG_LIB" >> "$GITHUB_OUTPUT"
           ls -lh "$JPEG_LIB"
 
@@ -145,6 +146,7 @@ jobs:
             -DNDEBUG
             -DASIO_STANDALONE
             -D__ANDROID__
+            -DXMD_H
             -Iwork/deps/jpeg-build
             -Iwork/deps/libjpeg-turbo
             -Iwork/port/compat
