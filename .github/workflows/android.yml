@@ -91,7 +91,6 @@ jobs:
           rm -f work/port/compat/jconfig.h work/port/compat/jmorecfg.h
           cp -f work/deps/libjpeg-turbo/jpeglib.h work/deps/jpeg-build/Jpeglib.h
           echo "JPEG_LIB=$JPEG_LIB" >> "$GITHUB_OUTPUT"
-          ls -lh "$JPEG_LIB"
 
       - name: Build gl4es (arm64-v8a static)
         id: gl4es
@@ -121,7 +120,6 @@ jobs:
             exit 1
           fi
           echo "GL4ES_LIB=$GL4ES_LIB" >> "$GITHUB_OUTPUT"
-          ls -lh "$GL4ES_LIB"
 
       - name: Apply UTF-8, include & MSVC->Clang patches
         run: |
@@ -136,7 +134,7 @@ jobs:
           python3 work/port/patches/apply.py "$SRC_DIR" | tee report/patch_log.txt
           find "$SRC_DIR" -type f \( -name "*.h" -o -name "*.hpp" -o -name "*.c" -o -name "*.cpp" -o -name "*.inl" \) -exec sed -i -E 's/^[[:space:]]*#[[:space:]]*pragma[[:space:]]+comment[[:space:]]*\([^)]*\)/\/\/ pragma comment stripped/' {} +
 
-      - name: Compile NativeActivity + 267 game files & link libmus3.so
+      - name: Compile NativeActivity + 267 game files & link .so libs
         id: build
         run: |
           NDK="${{ steps.sdk.outputs.NDK }}"
@@ -177,7 +175,6 @@ jobs:
           FAIL=0
           SKIP=0
 
-          # 1. Android native_app_glue.c
           if "$CC" -c -fPIC -Wno-everything -I"$GLUE_DIR" "$GLUE_DIR/android_native_app_glue.c" -o work/obj/android_native_app_glue.o 2>> report/mus3_build_errors.txt; then
             PASS=$((PASS + 1))
           else
@@ -185,7 +182,6 @@ jobs:
             echo "native_app_glue/android_native_app_glue.c" >> report/failed_files.txt
           fi
 
-          # 2. NativeActivity entry point
           if "$CXX" -c -std=c++17 -fPIC -Wno-everything -D__ANDROID__ -DXMD_H -I"$GLUE_DIR" -Iwork/deps/jpeg-build -Iwork/deps/libjpeg-turbo -Iwork/port/compat work/port/compat/native_entry.cpp -o work/obj/native_entry.o 2>> report/mus3_build_errors.txt; then
             PASS=$((PASS + 1))
           else
@@ -193,7 +189,6 @@ jobs:
             echo "compat/native_entry.cpp" >> report/failed_files.txt
           fi
 
-          # 3. Compat & GLU helpers
           for helper_cpp in work/port/compat/android_glue.cpp work/port/compat/glu_impl.cpp work/port/compat/win_impl.cpp; do
             hname="$(basename "$helper_cpp" .cpp)"
             if "$CXX" -c "${COMMON_FLAGS[@]}" "$helper_cpp" -o "work/obj/${hname}.o" 2>> report/mus3_build_errors.txt; then
@@ -204,7 +199,6 @@ jobs:
             fi
           done
 
-          # 4. All 267 Android game files
           STDAFX="$SRC_DIR/stdafx.h"
           INC_STDAFX=()
           if [ -f "$STDAFX" ]; then
@@ -233,7 +227,7 @@ jobs:
             rm -f "$err_tmp"
           done < <(find "$SRC_DIR" -type f -name '*.cpp' -print0 | sort -z)
 
-          echo "=== Link libmus3.so (NativeActivity + gl4es + libjpeg-turbo) ===" | tee report/link_errors.txt
+          echo "=== Link libmus3.so + libmus3boot.so ===" | tee report/link_errors.txt
           if "$CXX" -shared \
             -Wl,--allow-multiple-definition \
             -Wl,--no-undefined \
@@ -246,14 +240,17 @@ jobs:
             -o work/libmus3.so \
             -llog -landroid -lGLESv2 -lEGL -lz -lm -ldl \
             2>> report/link_errors.txt; then
-            LINK_STATUS="LINK PASS (NativeActivity + gl4es + libjpeg-turbo)"
+            LINK_STATUS="LINK PASS (libmus3.so + gl4es + libjpeg-turbo)"
             SO_SIZE="$(ls -lh work/libmus3.so | awk '{print $5}')"
-            LLVM_NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-            "$LLVM_NM" -DC --defined-only work/libmus3.so | grep -E 'Scene|OpenInitFile|OpenBasicData|OpenMainExe|CreateSocket|InitTerrain|OpenFont|CSimpleModulus' | head -n 120 > report/game_entry_symbols.txt || true
             LLVM_READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-            "$LLVM_READELF" -S work/libmus3.so | grep -E 'init_array|LOAD' > report/init_array.txt || true
             "$LLVM_READELF" -d work/libmus3.so | grep -E 'NEEDED|SONAME' > report/needed_libs.txt || true
-            "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__               -I"$GLUE_DIR"               -shared -u ANativeActivity_onCreate               -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384               work/port/compat/boot_loader.cpp work/obj/android_native_app_glue.o               -o work/libmus3boot.so               -llog -landroid -lGLESv2 -lEGL -ldl
+            "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__ \
+              -I"$GLUE_DIR" \
+              -shared -u ANativeActivity_onCreate \
+              -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
+              work/port/compat/boot_loader.cpp work/obj/android_native_app_glue.o \
+              -o work/libmus3boot.so \
+              -llog -landroid -lGLESv2 -lEGL -ldl
           else
             LINK_STATUS="LINK FAIL"
             SO_SIZE="N/A"
@@ -268,25 +265,35 @@ jobs:
           echo "LINK_STATUS=$LINK_STATUS" >> "$GITHUB_ENV"
           echo "SO_SIZE=$SO_SIZE" >> "$GITHUB_ENV"
           echo "UNDEF_COUNT=$UNDEF_COUNT" >> "$GITHUB_ENV"
-          echo "GL4ES_LIB=$GL4ES_LIB" >> "$GITHUB_ENV"
-          echo "JPEG_LIB=$JPEG_LIB" >> "$GITHUB_ENV"
 
-      - name: Package & sign mus3-debug.apk
+      - name: Compile Java launcher (MainActivity) & sign mus3-debug.apk
         run: |
+          NDK="${{ steps.sdk.outputs.NDK }}"
           BT_DIR="${{ steps.sdk.outputs.BT_DIR }}"
           PLAT_JAR="${{ steps.sdk.outputs.PLAT_JAR }}"
-          APK_STATUS="APK SKIPPED (libmus3.so not built)"
+          APK_STATUS="APK SKIPPED"
           APK_SIZE="N/A"
 
           if [ -f work/libmus3.so ] && [ -f work/libmus3boot.so ]; then
             {
-              mkdir -p work/apk/stage/lib/arm64-v8a
+              mkdir -p work/apk/classes work/apk/dex work/apk/stage/lib/arm64-v8a
+
+              # 1. Compile MainActivity.java -> classes.dex (no Gradle!)
+              javac -encoding UTF-8 -source 8 -target 8 \
+                -classpath "$PLAT_JAR" \
+                -d work/apk/classes \
+                work/port/java/com/mus3/client/MainActivity.java
+
+              CLASS_FILES="$(find work/apk/classes -name '*.class')"
+              "$BT_DIR/d8" --lib "$PLAT_JAR" --output work/apk/dex $CLASS_FILES
+
+              # 2. Manifest: MainActivity launches first (diagnostic + Data folder picker)
               cat > work/apk/AndroidManifest.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="1"
-              android:versionName="0.1-s3">
+              android:versionCode="2"
+              android:versionName="0.5-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -294,23 +301,28 @@ jobs:
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
               <application
                   android:label="Mus3 S3"
-                  android:hasCode="false"
+                  android:hasCode="true"
                   android:debuggable="true"
                   android:extractNativeLibs="true"
                   android:requestLegacyExternalStorage="true"
-                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|keyboardHidden|screenSize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
                   <activity
                       android:name="android.app.NativeActivity"
-                      android:exported="true"
+                      android:exported="false"
                       android:screenOrientation="sensorLandscape"
                       android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode">
                       <meta-data
                           android:name="android.app.lib_name"
                           android:value="mus3boot" />
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
                   </activity>
               </application>
           </manifest>
@@ -322,16 +334,13 @@ jobs:
                 -I "$PLAT_JAR" \
                 --auto-add-overlay
 
-              NDK="${{ steps.sdk.outputs.NDK }}"
+              cp work/apk/dex/classes.dex work/apk/stage/classes.dex
               LIBCPP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-              if [ ! -f "$LIBCPP" ]; then
-                echo "::error::libc++_shared.so not found in NDK sysroot"
-                exit 1
-              fi
               cp work/libmus3.so work/apk/stage/lib/arm64-v8a/libmus3.so
               cp work/libmus3boot.so work/apk/stage/lib/arm64-v8a/libmus3boot.so
               cp "$LIBCPP" work/apk/stage/lib/arm64-v8a/libc++_shared.so
-              (cd work/apk/stage && zip -0 -r ../unsigned.apk lib/arm64-v8a/)
+
+              (cd work/apk/stage && zip -0 -r ../unsigned.apk classes.dex lib/arm64-v8a/)
 
               "$BT_DIR/zipalign" -f -P 16 4 work/apk/unsigned.apk work/apk/aligned.apk
 
@@ -350,9 +359,10 @@ jobs:
                 work/apk/aligned.apk
 
               "$BT_DIR/apksigner" verify --print-certs work/apk/mus3-debug.apk
-              } 2>&1 | tee report/apk_build.log
+            } 2>&1 | tee report/apk_build.log
+
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS"
+              APK_STATUS="APK PASS (v0.5 Launcher + Data Picker)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
@@ -369,12 +379,7 @@ jobs:
             echo "libmus3.so    : $SO_SIZE"
             echo "APK status    : $APK_STATUS"
             echo "mus3-debug.apk: $APK_SIZE"
-            echo "gl4es lib     : $GL4ES_LIB"
-            echo "jpeg lib      : $JPEG_LIB"
             echo "Unique undefs : $UNDEF_COUNT"
-            echo ""
-            echo "Top 40 undefined symbols:"
-            head -n 40 report/undefined_symbols.txt || true
           } | tee report/summary.txt
 
       - name: Upload mus3-build-report artifact
