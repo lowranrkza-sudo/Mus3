@@ -1,19 +1,19 @@
-name: Build Android (Mus3 NDK Check)
+name: Build Android (Mus3 NDK + gl4es + libjpeg-turbo)
 
 on:
   workflow_dispatch:
 
 jobs:
-  ndk-compile-check:
+  ndk-build-real-libs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install 7z (RAR5 support)
+      - name: Install build tools (7z, cmake, ninja)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq p7zip-full
+          sudo apt-get install -y -qq p7zip-full cmake ninja-build
 
       - name: Locate Android NDK toolchain
         id: ndk
@@ -40,7 +40,7 @@ jobs:
       - name: Extract Main.zip and mus3-port-v2.zip
         run: |
           rm -rf work report
-          mkdir -p work/src work/port work/obj report
+          mkdir -p work/src work/port work/obj work/deps report
           7z x -y Main.zip -owork/src
           if [ -f mus3-port-v2.zip ]; then
             unzip -qo mus3-port-v2.zip -d work/port
@@ -50,6 +50,67 @@ jobs:
             echo "::error::Neither mus3-port-v2.zip nor compat/ + patches/ found in repo root"
             exit 1
           fi
+
+      - name: Build libjpeg-turbo (arm64-v8a static)
+        id: jpeg
+        run: |
+          NDK="${{ steps.ndk.outputs.NDK }}"
+          {
+            echo "=== Building libjpeg-turbo 3.0.4 ==="
+            git clone --depth 1 --branch 3.0.4 https://github.com/libjpeg-turbo/libjpeg-turbo.git work/deps/libjpeg-turbo
+            cmake -G Ninja \
+              -S work/deps/libjpeg-turbo \
+              -B work/deps/jpeg-build \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-26 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+              -DENABLE_SHARED=OFF \
+              -DENABLE_STATIC=ON \
+              -DWITH_TURBOJPEG=OFF \
+              -DWITH_TOOLS=OFF \
+              -DWITH_TESTS=OFF
+            cmake --build work/deps/jpeg-build -j"$(nproc)"
+          } 2>&1 | tee report/deps_jpeg.log
+          JPEG_LIB="$(find work/deps/jpeg-build -name 'libjpeg.a' | head -n 1)"
+          if [ -z "$JPEG_LIB" ] || [ ! -f "$JPEG_LIB" ]; then
+            echo "::error::libjpeg.a not found after build"
+            exit 1
+          fi
+          rm -f work/port/compat/jconfig.h work/port/compat/jmorecfg.h
+          echo "JPEG_LIB=$JPEG_LIB" >> "$GITHUB_OUTPUT"
+          ls -lh "$JPEG_LIB"
+
+      - name: Build gl4es (arm64-v8a static)
+        id: gl4es
+        run: |
+          NDK="${{ steps.ndk.outputs.NDK }}"
+          {
+            echo "=== Building gl4es ==="
+            git clone --depth 1 https://github.com/ptitSeb/gl4es.git work/deps/gl4es
+            cmake -G Ninja \
+              -S work/deps/gl4es \
+              -B work/deps/gl4es-build \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=android-26 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+              -DSTATICLIB=ON \
+              -DNOX11=ON \
+              -DNOEGL=ON \
+              -DDEFAULT_ES=2 \
+              -DGLX_STUBS=ON
+            cmake --build work/deps/gl4es-build -j"$(nproc)"
+          } 2>&1 | tee report/deps_gl4es.log
+          GL4ES_LIB="$(find work/deps/gl4es-build -name '*.a' | head -n 1)"
+          if [ -z "$GL4ES_LIB" ] || [ ! -f "$GL4ES_LIB" ]; then
+            echo "::error::gl4es static library not found after build"
+            exit 1
+          fi
+          echo "GL4ES_LIB=$GL4ES_LIB" >> "$GITHUB_OUTPUT"
+          ls -lh "$GL4ES_LIB"
 
       - name: Apply UTF-8, include & MSVC->Clang patches
         run: |
@@ -64,9 +125,12 @@ jobs:
           python3 work/port/patches/apply.py "$SRC_DIR" | tee report/patch_log.txt
           find "$SRC_DIR" -type f \( -name "*.h" -o -name "*.hpp" -o -name "*.c" -o -name "*.cpp" -o -name "*.inl" \) -exec sed -i -E 's/^[[:space:]]*#[[:space:]]*pragma[[:space:]]+comment[[:space:]]*\([^)]*\)/\/\/ pragma comment stripped/' {} +
 
-      - name: Compile 267 Android game files + win_impl.cpp
+      - name: Compile 267 game files + android_glue + glu_impl + win_impl
         run: |
           CXX="${{ steps.ndk.outputs.CXX }}"
+          JPEG_LIB="${{ steps.jpeg.outputs.JPEG_LIB }}"
+          GL4ES_LIB="${{ steps.gl4es.outputs.GL4ES_LIB }}"
+
           COMMON_FLAGS=(
             -std=c++17
             -fms-extensions
@@ -81,6 +145,8 @@ jobs:
             -DNDEBUG
             -DASIO_STANDALONE
             -D__ANDROID__
+            -Iwork/deps/jpeg-build
+            -Iwork/deps/libjpeg-turbo
             -Iwork/port/compat
             -I"$SRC_DIR"
             -I"$INC_DIR"
@@ -95,29 +161,15 @@ jobs:
           FAIL=0
           SKIP=0
 
-          if "$CXX" -c "${COMMON_FLAGS[@]}" work/port/compat/android_glue.cpp -o work/obj/android_glue.o 2>> report/mus3_build_errors.txt; then
-            PASS=$((PASS + 1))
-          else
-            FAIL=$((FAIL + 1))
-            echo "compat/android_glue.cpp" >> report/failed_files.txt
-          fi
-
-          for stub_cpp in work/port/compat/gl_stub.cpp work/port/compat/jpeg_stub.cpp; do
-            sname="$(basename "$stub_cpp" .cpp)"
-            if "$CXX" -c "${COMMON_FLAGS[@]}" "$stub_cpp" -o "work/obj/${sname}.o" 2>> report/mus3_build_errors.txt; then
+          for helper_cpp in work/port/compat/android_glue.cpp work/port/compat/glu_impl.cpp work/port/compat/win_impl.cpp; do
+            hname="$(basename "$helper_cpp" .cpp)"
+            if "$CXX" -c "${COMMON_FLAGS[@]}" "$helper_cpp" -o "work/obj/${hname}.o" 2>> report/mus3_build_errors.txt; then
               PASS=$((PASS + 1))
             else
               FAIL=$((FAIL + 1))
-              echo "$stub_cpp" >> report/failed_files.txt
+              echo "$helper_cpp" >> report/failed_files.txt
             fi
           done
-
-          if "$CXX" -c "${COMMON_FLAGS[@]}" work/port/compat/win_impl.cpp -o work/obj/win_impl.o 2>> report/mus3_build_errors.txt; then
-            PASS=$((PASS + 1))
-          else
-            FAIL=$((FAIL + 1))
-            echo "compat/win_impl.cpp" >> report/failed_files.txt
-          fi
 
           STDAFX="$SRC_DIR/stdafx.h"
           INC_STDAFX=()
@@ -147,26 +199,41 @@ jobs:
             rm -f "$err_tmp"
           done < <(find "$SRC_DIR" -type f -name '*.cpp' -print0 | sort -z)
 
-          echo "=== Step 2: Link probe (libmus3.so) ===" | tee report/link_errors.txt
-          if "$CXX" -shared -Wl,--allow-multiple-definition -Wl,--no-undefined -Wl,--error-limit=0 work/obj/*.o -o work/libmus3.so -llog -landroid -lGLESv2 -lEGL -lz 2>> report/link_errors.txt; then
-            LINK_STATUS="LINK PASS"
+          echo "=== Step 3: Link libmus3.so with real gl4es + libjpeg-turbo ===" | tee report/link_errors.txt
+          if "$CXX" -shared \
+            -Wl,--allow-multiple-definition \
+            -Wl,--no-undefined \
+            -Wl,--error-limit=0 \
+            work/obj/*.o \
+            "$GL4ES_LIB" \
+            "$JPEG_LIB" \
+            -o work/libmus3.so \
+            -llog -landroid -lGLESv2 -lEGL -lz -lm -ldl \
+            2>> report/link_errors.txt; then
+            LINK_STATUS="LINK PASS (real gl4es + libjpeg-turbo)"
+            SO_SIZE="$(ls -lh work/libmus3.so | awk '{print $5}')"
           else
-            LINK_STATUS="LINK FAIL (expected on first link probe)"
+            LINK_STATUS="LINK FAIL"
+            SO_SIZE="N/A"
           fi
+
           grep -oE "undefined symbol: [^']+" report/link_errors.txt | sort | uniq -c | sort -rn > report/undefined_symbols.txt || true
           UNDEF_COUNT=$(wc -l < report/undefined_symbols.txt)
 
           {
-            echo "Mus3 NDK Compile + Link Probe Report"
-            echo "===================================="
+            echo "Mus3 NDK + gl4es + libjpeg-turbo Report"
+            echo "======================================="
             echo "Compiled PASS : $PASS"
             echo "Compiled FAIL : $FAIL"
             echo "Skipped (Win) : $SKIP"
             echo "Link status   : $LINK_STATUS"
+            echo "libmus3.so    : $SO_SIZE"
+            echo "gl4es lib     : $GL4ES_LIB"
+            echo "jpeg lib      : $JPEG_LIB"
             echo "Unique undefs : $UNDEF_COUNT"
             echo ""
             echo "Top 40 undefined symbols:"
-            head -n 120 report/undefined_symbols.txt || true
+            head -n 40 report/undefined_symbols.txt || true
           } | tee report/summary.txt
 
       - name: Upload mus3-build-report artifact
