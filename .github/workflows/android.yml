@@ -239,6 +239,7 @@ jobs:
             -Wl,--error-limit=0 \
             -Wl,-z,max-page-size=16384 \
             -Wl,-z,common-page-size=16384 \
+            -Wl,--wrap=exit -Wl,--wrap=abort \
             work/obj/*.o \
             "$GL4ES_LIB" \
             "$JPEG_LIB" \
@@ -262,6 +263,7 @@ jobs:
             done < report/init_array_funcs.txt
             "$LLVM_NM" -n -C work/libmus3.so | awk '$1 >= "0000000000b20000" && $1 <= "0000000000b35000"' > report/crash_addr_syms.txt || true
             "$LLVM_NM" -C work/libmus3.so | grep -E 'initialize_gl4es|gl4es_init|GetHardwareExtensions' | head -n 30 > report/gl4es_syms.txt || true
+            "$LLVM_NM" -C work/libmus3.so | grep -E 'mus3_wrap_base|__wrap_exit|__wrap_abort' > report/wrap_base.txt || true
             "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__ \
               -I"$GLUE_DIR" \
               -shared -u ANativeActivity_onCreate \
@@ -310,8 +312,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="12"
-              android:versionName="1.5-s3">
+              android:versionCode="13"
+              android:versionName="1.6-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -380,7 +382,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v1.5 Safe Crash + Init Scan)"
+              APK_STATUS="APK PASS (v1.6 Wrap Exit/Abort Trap)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
