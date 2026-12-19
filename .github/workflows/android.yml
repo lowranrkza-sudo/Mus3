@@ -239,7 +239,7 @@ jobs:
             -Wl,--error-limit=0 \
             -Wl,-z,max-page-size=16384 \
             -Wl,-z,common-page-size=16384 \
-            -Wl,--wrap=exit -Wl,--wrap=abort \
+            -Wl,--wrap=exit -Wl,--wrap=abort -Wl,--wrap=fopen \
             work/obj/*.o \
             "$GL4ES_LIB" \
             "$JPEG_LIB" \
@@ -312,8 +312,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="20"
-              android:versionName="2.3-s3">
+              android:versionCode="21"
+              android:versionName="2.4-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -383,7 +383,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v2.3 Real MU OZJ Title Screen)"
+              APK_STATUS="APK PASS (v2.4 Aspect + fopen wrap)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
