@@ -61,11 +61,21 @@ jobs:
             exit 1
           fi
 
+      - name: Cache deps (libjpeg-turbo + gl4es)
+        id: deps_cache
+        uses: actions/cache@v4
+        with:
+          path: work/deps
+          key: mus3-deps-arm64-v8a-v1
+
       - name: Build libjpeg-turbo (arm64-v8a static)
         id: jpeg
         run: |
           NDK="${{ steps.sdk.outputs.NDK }}"
           {
+            if [ -f work/deps/jpeg-build/libjpeg.a ]; then
+              echo "=== libjpeg-turbo CACHE HIT ==="
+            else
             echo "=== Building libjpeg-turbo 3.0.4 ==="
             git clone --depth 1 --branch 3.0.4 https://github.com/libjpeg-turbo/libjpeg-turbo.git work/deps/libjpeg-turbo
             cmake -G Ninja \
@@ -82,6 +92,7 @@ jobs:
               -DWITH_TOOLS=OFF \
               -DWITH_TESTS=OFF
             cmake --build work/deps/jpeg-build -j"$(nproc)"
+            fi
           } 2>&1 | tee report/deps_jpeg.log
           JPEG_LIB="$(find work/deps/jpeg-build -name 'libjpeg.a' | head -n 1)"
           if [ -z "$JPEG_LIB" ] || [ ! -f "$JPEG_LIB" ]; then
@@ -97,6 +108,9 @@ jobs:
         run: |
           NDK="${{ steps.sdk.outputs.NDK }}"
           {
+            if [ -n "$(find work/deps/gl4es work/deps/gl4es-build -name 'libGL.a' -o -name 'libgl4es.a' 2>/dev/null | head -n 1)" ]; then
+              echo "=== gl4es CACHE HIT ==="
+            else
             echo "=== Building gl4es ==="
             git clone --depth 1 https://github.com/ptitSeb/gl4es.git work/deps/gl4es
             grep -rn "constructor" work/deps/gl4es/src/ | head -n 30 > report/gl4es_ctor_check.txt || true
@@ -118,6 +132,7 @@ jobs:
               -DGLX_STUBS=ON \
               -DNO_INIT_CONSTRUCTOR=ON
             cmake --build work/deps/gl4es-build -j"$(nproc)"
+            fi
           } 2>&1 | tee report/deps_gl4es.log
           GL4ES_LIB="$(find work/deps/gl4es work/deps/gl4es-build -name 'libGL.a' -o -name 'libgl4es.a' | head -n 1)"
           if [ -z "$GL4ES_LIB" ] || [ ! -f "$GL4ES_LIB" ]; then
@@ -262,6 +277,7 @@ jobs:
               "$LLVM_OBJDUMP" -d --start-address="0x$ADDR" --stop-address="$STOP" work/libmus3.so | grep -E "\s(bl|blr|ret)\b" | head -n 20 >> report/init_array_calls.txt || true
             done < report/init_array_funcs.txt
             "$LLVM_NM" -n -C work/libmus3.so | awk '$1 >= "0000000000b20000" && $1 <= "0000000000b35000"' > report/crash_addr_syms.txt || true
+            "$LLVM_NM" -n -C --defined-only work/libmus3.so | grep -E ' [Tt] ' > report/all_syms.txt || true
             "$LLVM_NM" -C work/libmus3.so | grep -E 'initialize_gl4es|gl4es_init|GetHardwareExtensions' | head -n 30 > report/gl4es_syms.txt || true
             "$LLVM_NM" -C work/libmus3.so | grep -E 'mus3_wrap_base|__wrap_exit|__wrap_abort' > report/wrap_base.txt || true
             "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__ \
