@@ -312,8 +312,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="16"
-              android:versionName="1.9-s3">
+              android:versionCode="17"
+              android:versionName="2.0-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -342,7 +342,7 @@ jobs:
                       android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode">
                       <meta-data
                           android:name="android.app.lib_name"
-                          android:value="mus3boot" />
+                          android:value="mus3" />
                   </activity>
               </application>
           </manifest>
@@ -382,7 +382,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v1.9 Settings + Local Lang Scan)"
+              APK_STATUS="APK PASS (v2.0 PLAY -> EGL + gl4es)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
