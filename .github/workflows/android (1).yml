@@ -47,17 +47,17 @@ jobs:
           echo "BT_DIR=$BT_DIR"
           echo "PLAT_JAR=$PLAT_JAR"
 
-      - name: Extract Main.zip and mus3-port-v5.zip
+      - name: Extract Main.zip and mus3-port-v6.zip
         run: |
           rm -rf work report
           mkdir -p work/src work/port work/obj work/deps work/apk report
           7z x -y Main.zip -owork/src
-          if [ -f mus3-port-v5.zip ]; then
-            unzip -qo mus3-port-v5.zip -d work/port
+          if [ -f mus3-port-v6.zip ]; then
+            unzip -qo mus3-port-v6.zip -d work/port
           elif [ -d compat ] && [ -d patches ]; then
             cp -r compat patches work/port/
           else
-            echo "::error::Neither mus3-port-v5.zip nor compat/ + patches/ found in repo root"
+            echo "::error::Neither mus3-port-v6.zip nor compat/ + patches/ found in repo root"
             exit 1
           fi
 
