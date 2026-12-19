@@ -100,7 +100,7 @@ jobs:
             echo "=== Building gl4es ==="
             git clone --depth 1 https://github.com/ptitSeb/gl4es.git work/deps/gl4es
             grep -rn "constructor" work/deps/gl4es/src/ | head -n 30 > report/gl4es_ctor_check.txt || true
-            sed -i -E 's/__attribute__\(\(constructor(\([0-9]+\))?\)\)//g' work/deps/gl4es/src/gl/init.c
+            find work/deps/gl4es/src -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/__attribute__\(\(constructor(\([0-9]+\))?\)\)//g' {} +
             grep -rn "constructor" work/deps/gl4es/src/gl/init.c > report/gl4es_ctor_after.txt || true
             sed -i 's/NO_INIT_CONSTRUCTOR/NO_INIT_CONSTRUCTOR/g' work/deps/gl4es/CMakeLists.txt || true
             cmake -G Ninja \
@@ -303,8 +303,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="7"
-              android:versionName="1.0-s3">
+              android:versionCode="8"
+              android:versionName="1.1-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -373,7 +373,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v1.0 gl4es ctor(101/103) stripped)"
+              APK_STATUS="APK PASS (v1.1 Safe Crash Trap + gl4es ctor clean)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
