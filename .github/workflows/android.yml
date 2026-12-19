@@ -253,6 +253,13 @@ jobs:
             "$LLVM_READELF" -r work/libmus3.so | grep -A 60 'init_array' > report/init_array_funcs.txt || true
             LLVM_NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
             "$LLVM_NM" -C work/libmus3.so | grep -E '_GLOBAL__sub_I_|static_initialization' > report/init_array_funcs.txt || true
+            : > report/init_array_calls.txt
+            while read -r ADDR TYPE NAME; do
+              [ -z "$ADDR" ] && continue
+              STOP=$(printf "0x%x" $((0x$ADDR + 0x200)))
+              echo "=== $NAME @ 0x$ADDR ===" >> report/init_array_calls.txt
+              "$LLVM_OBJDUMP" -d --start-address="0x$ADDR" --stop-address="$STOP" work/libmus3.so | grep -E "\s(bl|blr|ret)\b" | head -n 20 >> report/init_array_calls.txt || true
+            done < report/init_array_funcs.txt
             "$LLVM_NM" -n -C work/libmus3.so | awk '$1 >= "0000000000b20000" && $1 <= "0000000000b35000"' > report/crash_addr_syms.txt || true
             "$LLVM_NM" -C work/libmus3.so | grep -E 'initialize_gl4es|gl4es_init|GetHardwareExtensions' | head -n 30 > report/gl4es_syms.txt || true
             "$CXX" -std=c++17 -fPIC -Wno-everything -D__ANDROID__ \
@@ -303,8 +310,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="11"
-              android:versionName="1.4-s3">
+              android:versionCode="12"
+              android:versionName="1.5-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -373,7 +380,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v1.4 Terminate Hook + Forged-Iron UI)"
+              APK_STATUS="APK PASS (v1.5 Safe Crash + Init Scan)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
