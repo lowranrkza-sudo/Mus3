@@ -303,8 +303,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="9"
-              android:versionName="1.2-s3">
+              android:versionCode="10"
+              android:versionName="1.3-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -373,7 +373,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v1.2 SIGABRT Stack Scan)"
+              APK_STATUS="APK PASS (v1.3 Forged-Iron UI + Safe Stack Scan)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
