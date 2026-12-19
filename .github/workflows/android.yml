@@ -194,7 +194,7 @@ jobs:
             echo "compat/native_entry.cpp" >> report/failed_files.txt
           fi
 
-          for helper_cpp in work/port/compat/android_glue.cpp work/port/compat/glu_impl.cpp work/port/compat/win_impl.cpp; do
+          for helper_cpp in work/port/compat/android_glue.cpp work/port/compat/glu_impl.cpp work/port/compat/win_impl.cpp work/port/compat/touch_controls.cpp; do
             hname="$(basename "$helper_cpp" .cpp)"
             if "$CXX" -c "${COMMON_FLAGS[@]}" "$helper_cpp" -o "work/obj/${hname}.o" 2>> report/mus3_build_errors.txt; then
               PASS=$((PASS + 1))
@@ -312,8 +312,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="31"
-              android:versionName="3.4-s3">
+              android:versionCode="32"
+              android:versionName="3.5-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -383,7 +383,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS (v3.4 OpenBasicData Final)"
+              APK_STATUS="APK PASS (v3.5 RoV Touch Controls)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
