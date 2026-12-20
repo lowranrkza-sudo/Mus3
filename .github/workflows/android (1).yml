@@ -52,9 +52,7 @@ jobs:
           rm -rf work report
           mkdir -p work/src work/port work/obj work/deps work/apk report
           7z x -y Main.zip -owork/src
-          ls -la *.zip 2>/dev/null | tee report/repo_zips.txt || true
           if [ -f mus3-port-v2.zip ]; then
-            sha256sum mus3-port-v2.zip | tee report/port_zip_sha256.txt
             unzip -qo mus3-port-v2.zip -d work/port
           elif [ -d compat ] && [ -d patches ]; then
             cp -r compat patches work/port/
@@ -330,8 +328,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.mus3.client"
-              android:versionCode="41"
-              android:versionName="4.4-s3">
+              android:versionCode="43"
+              android:versionName="4.6-s3">
               <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-permission android:name="android.permission.INTERNET" />
@@ -356,6 +354,7 @@ jobs:
                   </activity>
                   <activity
                       android:name="android.app.NativeActivity"
+                      android:process=":game"
                       android:exported="false"
                       android:screenOrientation="sensorLandscape"
                       android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode">
@@ -401,7 +400,7 @@ jobs:
             } 2>&1 | tee report/apk_build.log
 
             if [ -f work/apk/mus3-debug.apk ]; then
-              APK_STATUS="APK PASS ($(grep -o 'Mus3 v[0-9a-z.]*[^"(]*' work/port/compat/native_entry.cpp | head -1))"
+              APK_STATUS="APK PASS (v4.6 3D Timing + Sky Clear)"
               APK_SIZE="$(ls -lh work/apk/mus3-debug.apk | awk '{print $5}')"
             else
               APK_STATUS="APK FAIL"
